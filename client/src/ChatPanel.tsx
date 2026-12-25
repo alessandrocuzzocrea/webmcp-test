@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { sendChat } from './api';
+import { runAgentTurn } from './agent';
+import type { ChatTurn } from './api';
 
 interface ChatMessage {
   id: string;
@@ -10,15 +11,17 @@ interface ChatMessage {
 export default function ChatPanel() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const historyRef = useRef<ChatTurn[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const sending = status !== null;
 
   useEffect(() => {
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [messages, sending, error]);
+  }, [messages, status, error]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -27,26 +30,26 @@ export default function ChatPanel() {
     const text = draft.trim();
     if (!text || sending) return;
     setError(null);
-    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: 'user', text };
-    const nextMessages = [...messages, userMessage];
-    setMessages(nextMessages);
     setDraft('');
-    setSending(true);
+    setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: 'user', text }]);
+    const startingHistory: ChatTurn[] = [...historyRef.current, { role: 'user', content: text }];
+    setStatus('Thinking…');
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      const { reply } = await sendChat(
-        nextMessages.map((m) => ({ role: m.role, content: m.text })),
-        controller.signal,
-      );
-      setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: 'assistant', text: reply }]);
+      const result = await runAgentTurn(startingHistory, {
+        signal: controller.signal,
+        onStatus: setStatus,
+      });
+      historyRef.current = [...startingHistory, ...result.turns];
+      setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: 'assistant', text: result.reply }]);
     } catch (e) {
-      if (controller.signal.aborted) return;
-      setError(e instanceof Error ? e.message : String(e));
+      historyRef.current = startingHistory;
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e));
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
-        setSending(false);
+        setStatus(null);
       }
     }
   }
@@ -62,11 +65,11 @@ export default function ChatPanel() {
     <aside className="chat" aria-label="AI assistant chat">
       <header className="chat-header">
         <h2>AI Assistant</h2>
-        {sending && <span className="chat-status">Thinking…</span>}
+        {status && <span className="chat-status">{status}</span>}
       </header>
 
       <div className="chat-messages" ref={listRef}>
-        {messages.length === 0 && !sending ? (
+        {messages.length === 0 && !status ? (
           <p className="chat-empty">No messages yet.</p>
         ) : (
           messages.map((message) => (
@@ -75,7 +78,7 @@ export default function ChatPanel() {
             </div>
           ))
         )}
-        {sending && <div className="chat-message assistant chat-thinking">Thinking…</div>}
+        {status && <div className="chat-message assistant chat-thinking">{status}</div>}
       </div>
 
       {error && (

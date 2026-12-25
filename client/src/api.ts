@@ -9,9 +9,25 @@ export interface PostInput {
   body: string;
 }
 
-export interface ChatTurn {
-  role: 'user' | 'assistant';
-  content: string;
+export interface ToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
+export type ChatTurn =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+
+export interface ChatTool {
+  type: 'function';
+  function: { name: string; description?: string; parameters?: Record<string, unknown> };
+}
+
+export interface ChatResponse {
+  message: { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] };
+  finishReason: string | null;
 }
 
 export const POSTS_CHANGED_EVENT = 'blog:posts-changed';
@@ -67,11 +83,11 @@ export async function deletePost(id: string, signal?: AbortSignal): Promise<void
   notifyPostsChanged();
 }
 
-export function sendChat(turns: ChatTurn[], signal?: AbortSignal): Promise<{ reply: string }> {
-  return request<{ reply: string }>('/api/chat', {
+export function sendChat(turns: ChatTurn[], tools: ChatTool[], signal?: AbortSignal): Promise<ChatResponse> {
+  return request<ChatResponse>('/api/chat', {
     method: 'POST',
     headers: jsonHeaders,
-    body: JSON.stringify({ messages: turns }),
+    body: JSON.stringify({ messages: turns, ...(tools.length ? { tools } : {}) }),
     signal,
   });
 }
