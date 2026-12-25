@@ -1,10 +1,17 @@
 import { useWebMCP } from 'use-webmcp-tool';
 import { createPost, deletePost, getPost, listPosts, updatePost, type Post } from './api';
+import { loadSettings, saveSettings, type Settings, type Theme } from './settings';
 
 type ToolError = { error: string };
 type ListPostsResult = { posts: Post[] } | ToolError;
 type PostResult = { post: Post } | ToolError;
 type DeletePostResult = { deleted: string } | ToolError;
+type SettingsResult = { settings: Settings } | ToolError;
+
+interface UpdateSettingsInput {
+  title?: string;
+  theme?: Theme;
+}
 
 interface IdInput {
   id: string;
@@ -56,6 +63,26 @@ const postOutputSchema = {
       type: 'object',
       properties: { post: postSchema },
       required: ['post'],
+    },
+    errorOutputSchema,
+  ],
+};
+
+const settingsSchema = {
+  type: 'object',
+  properties: {
+    title: { type: 'string', description: 'Blog title shown in the header and browser tab.' },
+    theme: { type: 'string', enum: ['system', 'light', 'dark'], description: 'Selected color theme.' },
+  },
+  required: ['title', 'theme'],
+};
+
+const settingsOutputSchema = {
+  anyOf: [
+    {
+      type: 'object',
+      properties: { settings: settingsSchema },
+      required: ['settings'],
     },
     errorOutputSchema,
   ],
@@ -205,6 +232,58 @@ export default function BlogTools() {
         if (signal.aborted) throw error;
         return { error: errorMessage(error) };
       }
+    },
+  });
+
+  useWebMCP<Record<string, never>, SettingsResult>({
+    name: 'get_settings',
+    description:
+      "Reads the blog's current title and color theme. Use before changing settings or when the user asks how the blog is configured.",
+    inputSchema: { type: 'object', properties: {} },
+    outputSchema: settingsOutputSchema,
+    annotations: { readOnlyHint: true },
+    execute() {
+      return { settings: loadSettings() };
+    },
+  });
+
+  useWebMCP<UpdateSettingsInput, SettingsResult>({
+    name: 'update_settings',
+    description:
+      "Changes the blog's title, color theme, or both. Use when the user asks to rename the blog or switch between light and dark mode.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'New blog title; omit to keep the current one.' },
+        theme: {
+          type: 'string',
+          enum: ['system', 'light', 'dark'],
+          description: 'New color theme; omit to keep the current one.',
+        },
+      },
+    },
+    outputSchema: settingsOutputSchema,
+    annotations: { readOnlyHint: false },
+    execute({ title, theme }) {
+      if (title !== undefined && typeof title !== 'string') {
+        return { error: 'The title must be text.' };
+      }
+      if (theme !== undefined && theme !== 'system' && theme !== 'light' && theme !== 'dark') {
+        return { error: 'Pass one of the supported themes.' };
+      }
+      if (title === undefined && theme === undefined) {
+        return { error: 'Pass a new title, a new theme, or both.' };
+      }
+      if (title !== undefined && !title.trim()) {
+        return { error: 'The title must not be blank.' };
+      }
+      const current = loadSettings();
+      const next: Settings = {
+        title: title !== undefined ? title.trim() : current.title,
+        theme: theme ?? current.theme,
+      };
+      saveSettings(next);
+      return { settings: next };
     },
   });
 
