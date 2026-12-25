@@ -1,0 +1,228 @@
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { runAgentTurn } from '../client/src/agent.js';
+import type { ChatTurn } from '../client/src/api.js';
+
+function fakeTool(name: string) {
+  return {
+    name,
+    description: `${name} description`,
+    inputSchema: { type: 'object', properties: { title: { type: 'string' } } },
+  } as unknown as WebMCP.Tool;
+}
+
+function chatResponse(message: Record<string, unknown>, finishReason = 'stop') {
+  return new Response(JSON.stringify({ message: { role: 'assistant', ...message }, finishReason }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function requestBody(fetchMock: Mock, index = 0) {
+  const init = fetchMock.mock.calls[index][1] as RequestInit;
+  return JSON.parse(init.body as string) as { messages: ChatTurn[]; tools?: unknown[] };
+}
+
+function toolTurnContent(messages: ChatTurn[], index: number): string {
+  const turn = messages[index];
+  if (turn?.role !== 'tool') throw new Error(`Expected a tool turn at index ${index}`);
+  return turn.content;
+}
+
+function stubDocument(registry?: unknown) {
+  vi.stubGlobal('document', registry === undefined ? {} : { modelContext: registry });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('runAgentTurn', () => {
+  it('answers directly and sends no tools when WebMCP is unavailable', async () => {
+    stubDocument();
+    const fetchMock = vi.fn().mockResolvedValueOnce(chatResponse({ content: 'ok' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const statuses: string[] = [];
+
+    const result = await runAgentTurn([{ role: 'user', content: 'Hi' }], {
+      signal: new AbortController().signal,
+      onStatus: (status) => statuses.push(status),
+    });
+
+    expect(result).toEqual({ reply: 'ok', turns: [{ role: 'assistant', content: 'ok' }] });
+    expect(requestBody(fetchMock)).toEqual({ messages: [{ role: 'user', content: 'Hi' }] });
+    expect(statuses).toEqual(['Thinking…']);
+  });
+
+  it('sends discovered tools, executes tool calls, and continues until a text reply', async () => {
+    const tool = fakeTool('create_post');
+    const executeTool = vi.fn().mockResolvedValue('{"post":{"id":"1"}}');
+    const getTools = vi.fn().mockResolvedValue([tool]);
+    stubDocument({ getTools, executeTool });
+
+    const toolCalls = [
+      { id: 'call_1', type: 'function', function: { name: 'create_post', arguments: '{"title":"T"}' } },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(chatResponse({ content: 'Done' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const controller = new AbortController();
+    const statuses: string[] = [];
+    const result = await runAgentTurn([{ role: 'user', content: 'Make a post' }], {
+      signal: controller.signal,
+      onStatus: (status) => statuses.push(status),
+    });
+
+    expect(getTools).toHaveBeenCalledTimes(1);
+    expect(executeTool).toHaveBeenCalledWith(tool, { title: 'T' }, { signal: controller.signal });
+    expect(requestBody(fetchMock, 0).tools).toEqual([
+      {
+        type: 'function',
+        function: {
+          name: 'create_post',
+          description: 'create_post description',
+          parameters: { type: 'object', properties: { title: { type: 'string' } } },
+        },
+      },
+    ]);
+    expect(requestBody(fetchMock, 1).messages).toEqual([
+      { role: 'user', content: 'Make a post' },
+      { role: 'assistant', content: null, tool_calls: toolCalls },
+      { role: 'tool', tool_call_id: 'call_1', content: '{"post":{"id":"1"}}' },
+    ]);
+    expect(result).toEqual({
+      reply: 'Done',
+      turns: [
+        { role: 'assistant', content: null, tool_calls: toolCalls },
+        { role: 'tool', tool_call_id: 'call_1', content: '{"post":{"id":"1"}}' },
+        { role: 'assistant', content: 'Done' },
+      ],
+    });
+    expect(statuses).toEqual(['Thinking…', 'Using create_post…', 'Thinking…']);
+  });
+
+  it('tells the model when a requested tool is not available', async () => {
+    const executeTool = vi.fn();
+    stubDocument({ getTools: vi.fn().mockResolvedValue([fakeTool('create_post')]), executeTool });
+    const toolCalls = [{ id: 'call_1', type: 'function', function: { name: 'nope', arguments: '{}' } }];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(chatResponse({ content: 'Sorry' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await runAgentTurn([{ role: 'user', content: 'Hi' }], {
+      signal: new AbortController().signal,
+      onStatus: () => {},
+    });
+
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(JSON.parse(toolTurnContent(requestBody(fetchMock, 1).messages, 2))).toEqual({
+      error: 'Tool "nope" is not available on this page.',
+    });
+    expect(result.reply).toBe('Sorry');
+  });
+
+  it('reports invalid JSON arguments without executing the tool', async () => {
+    const executeTool = vi.fn();
+    stubDocument({ getTools: vi.fn().mockResolvedValue([fakeTool('create_post')]), executeTool });
+    const toolCalls = [{ id: 'call_1', type: 'function', function: { name: 'create_post', arguments: '{bad' } }];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(chatResponse({ content: 'Retried' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await runAgentTurn([{ role: 'user', content: 'Hi' }], {
+      signal: new AbortController().signal,
+      onStatus: () => {},
+    });
+
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(JSON.parse(toolTurnContent(requestBody(fetchMock, 1).messages, 2)).error).toMatch(
+      /^Invalid JSON arguments for create_post/,
+    );
+  });
+
+  it('reports tool execution failures to the model', async () => {
+    const executeTool = vi.fn().mockRejectedValue(new Error('boom'));
+    stubDocument({ getTools: vi.fn().mockResolvedValue([fakeTool('create_post')]), executeTool });
+    const toolCalls = [{ id: 'call_1', type: 'function', function: { name: 'create_post', arguments: '{}' } }];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(chatResponse({ content: 'Handled' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await runAgentTurn([{ role: 'user', content: 'Hi' }], {
+      signal: new AbortController().signal,
+      onStatus: () => {},
+    });
+
+    expect(JSON.parse(toolTurnContent(requestBody(fetchMock, 1).messages, 2))).toEqual({ error: 'boom' });
+    expect(result.reply).toBe('Handled');
+  });
+
+  it('retries with stringified input when executeTool rejects object input', async () => {
+    const executeTool = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Failed to parse input: expected string'))
+      .mockResolvedValueOnce('ok-result');
+    stubDocument({ getTools: vi.fn().mockResolvedValue([fakeTool('create_post')]), executeTool });
+    const toolCalls = [{ id: 'call_1', type: 'function', function: { name: 'create_post', arguments: '{"id":"1"}' } }];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(chatResponse({ content: 'Done' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await runAgentTurn([{ role: 'user', content: 'Hi' }], {
+      signal: new AbortController().signal,
+      onStatus: () => {},
+    });
+
+    expect(executeTool).toHaveBeenCalledTimes(2);
+    expect(executeTool.mock.calls[0][1]).toEqual({ id: '1' });
+    expect(executeTool.mock.calls[1][1]).toBe('{"id":"1"}');
+    expect(toolTurnContent(requestBody(fetchMock, 1).messages, 2)).toBe('ok-result');
+  });
+
+  it('stops after the tool round limit', async () => {
+    const executeTool = vi.fn().mockResolvedValue('ok');
+    stubDocument({ getTools: vi.fn().mockResolvedValue([fakeTool('create_post')]), executeTool });
+    const toolCalls = [{ id: 'call_1', type: 'function', function: { name: 'create_post', arguments: '{}' } }];
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls')));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      runAgentTurn([{ role: 'user', content: 'Loop forever' }], {
+        signal: new AbortController().signal,
+        onStatus: () => {},
+      }),
+    ).rejects.toThrow('The assistant exceeded the tool step limit.');
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(executeTool).toHaveBeenCalledTimes(6);
+  });
+
+  it('propagates chat API errors to the caller', async () => {
+    stubDocument();
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'Upstream down' }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      runAgentTurn([{ role: 'user', content: 'Hi' }], {
+        signal: new AbortController().signal,
+        onStatus: () => {},
+      }),
+    ).rejects.toThrow('Upstream down');
+  });
+});
