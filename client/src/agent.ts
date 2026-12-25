@@ -18,10 +18,15 @@ export interface ChoicePrompt {
   options: string[];
 }
 
+export type CommentDecision =
+  | { action: 'post' }
+  | { action: 'cancel' }
+  | { action: 'revise'; message: string };
+
 export interface AgentRunOptions {
   signal: AbortSignal;
   onStatus: (status: string) => void;
-  confirmComment?: (preview: CommentPreview) => Promise<boolean>;
+  confirmComment?: (preview: CommentPreview) => Promise<CommentDecision>;
   chooseOption?: (prompt: ChoicePrompt) => Promise<string>;
 }
 
@@ -218,11 +223,16 @@ async function runCommentCreation(
 
   const confirmedBody = body.trim();
   options.onStatus('Waiting for confirmation…');
-  const approved = await waitForUserRequest(
+  const decision = await waitForUserRequest(
     () => options.confirmComment!({ postId, postTitle, body: confirmedBody }),
     options.signal,
   );
-  if (!approved) {
+  if (decision.action === 'revise') {
+    return JSON.stringify({
+      error: `The user did not post this comment. They asked: "${decision.message}". Update the comment accordingly and call create_comment again so they can review it.`,
+    });
+  }
+  if (decision.action === 'cancel') {
     return JSON.stringify({
       error:
         'The user declined to post this comment. It was not posted; do not retry unless the user explicitly asks.',

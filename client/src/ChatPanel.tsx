@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { runAgentTurn, type ChoicePrompt, type CommentPreview } from './agent';
+import { runAgentTurn, type ChoicePrompt, type CommentDecision, type CommentPreview } from './agent';
 import type { ChatTurn } from './api';
 
 interface ChatMessage {
@@ -18,7 +18,7 @@ export default function ChatPanel() {
   const listRef = useRef<HTMLDivElement>(null);
   const historyRef = useRef<ChatTurn[]>([]);
   const abortRef = useRef<AbortController | null>(null);
-  const confirmResolveRef = useRef<((approved: boolean) => void) | null>(null);
+  const confirmResolveRef = useRef<((decision: CommentDecision) => void) | null>(null);
   const choiceResolveRef = useRef<((selected: string) => void) | null>(null);
   const sending = status !== null;
 
@@ -36,19 +36,19 @@ export default function ChatPanel() {
     [],
   );
 
-  function promptForComment(preview: CommentPreview): Promise<boolean> {
+  function promptForComment(preview: CommentPreview): Promise<CommentDecision> {
     return new Promise((resolve) => {
-      confirmResolveRef.current = (approved) => {
+      confirmResolveRef.current = (decision) => {
         confirmResolveRef.current = null;
         setPendingComment(null);
-        resolve(approved);
+        resolve(decision);
       };
       setPendingComment(preview);
     });
   }
 
-  function resolveComment(approved: boolean) {
-    confirmResolveRef.current?.(approved);
+  function resolveComment(action: 'post' | 'cancel') {
+    confirmResolveRef.current?.({ action });
   }
 
   function promptForChoice(prompt: ChoicePrompt): Promise<string> {
@@ -71,10 +71,15 @@ export default function ChatPanel() {
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || sending) return;
+    const revisingComment = pendingComment !== null;
+    if (!text || (sending && !revisingComment)) return;
     setError(null);
     setDraft('');
     setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: 'user', text }]);
+    if (revisingComment) {
+      confirmResolveRef.current?.({ action: 'revise', message: text });
+      return;
+    }
     const startingHistory: ChatTurn[] = [...historyRef.current, { role: 'user', content: text }];
     setStatus('Thinking…');
     const controller = new AbortController();
@@ -133,10 +138,10 @@ export default function ChatPanel() {
             <p className="chat-confirm-meta">On post: {pendingComment.postTitle}</p>
             <p className="chat-confirm-body">{pendingComment.body}</p>
             <div className="actions">
-              <button type="button" onClick={() => resolveComment(true)}>
+              <button type="button" onClick={() => resolveComment('post')}>
                 Post comment
               </button>
-              <button type="button" onClick={() => resolveComment(false)}>
+              <button type="button" onClick={() => resolveComment('cancel')}>
                 Cancel
               </button>
             </div>
@@ -174,7 +179,7 @@ export default function ChatPanel() {
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
         />
-        <button type="submit" disabled={sending}>
+        <button type="submit" disabled={sending && pendingComment === null}>
           Send
         </button>
       </form>

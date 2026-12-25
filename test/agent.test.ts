@@ -145,7 +145,7 @@ describe('runAgentTurn', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const controller = new AbortController();
-    const confirmComment = vi.fn().mockResolvedValue(true);
+    const confirmComment = vi.fn().mockResolvedValue({ action: 'post' });
     const statuses: string[] = [];
     const result = await runAgentTurn([{ role: 'user', content: 'Comment on p1' }], {
       signal: controller.signal,
@@ -185,7 +185,7 @@ describe('runAgentTurn', () => {
       .mockResolvedValueOnce(chatResponse({ content: 'Okay, cancelled' }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const confirmComment = vi.fn().mockResolvedValue(false);
+    const confirmComment = vi.fn().mockResolvedValue({ action: 'cancel' });
     const result = await runAgentTurn([{ role: 'user', content: 'Comment on p1' }], {
       signal: new AbortController().signal,
       onStatus: () => {},
@@ -196,6 +196,56 @@ describe('runAgentTurn', () => {
     expect(executeTool).not.toHaveBeenCalled();
     expect(JSON.parse(toolTurnContent(requestBody(fetchMock, 2).messages, 2)).error).toMatch(/declined/);
     expect(result.reply).toBe('Okay, cancelled');
+  });
+
+  it('re-prompts for review after the user sends revision feedback', async () => {
+    const tool = fakeTool('create_comment');
+    const executeTool = vi.fn().mockResolvedValue('{"comment":{"id":"c1","body":"Shorter"}}');
+    stubDocument({ getTools: vi.fn().mockResolvedValue([tool]), executeTool });
+
+    const longCall = {
+      id: 'call_1',
+      type: 'function',
+      function: { name: 'create_comment', arguments: '{"postId":"p1","body":"A very long comment"}' },
+    };
+    const shortCall = {
+      id: 'call_2',
+      type: 'function',
+      function: { name: 'create_comment', arguments: '{"postId":"p1","body":"Shorter"}' },
+    };
+    const post = { id: 'p1', title: 'Post title', body: 'Body' };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: [longCall] }, 'tool_calls'))
+      .mockResolvedValueOnce(jsonResponse(post))
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: [shortCall] }, 'tool_calls'))
+      .mockResolvedValueOnce(jsonResponse(post))
+      .mockResolvedValueOnce(chatResponse({ content: 'Posted shorter' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const confirmComment = vi
+      .fn()
+      .mockResolvedValueOnce({ action: 'revise', message: 'make it shorter' })
+      .mockResolvedValueOnce({ action: 'post' });
+    const result = await runAgentTurn([{ role: 'user', content: 'Write a comment' }], {
+      signal: new AbortController().signal,
+      onStatus: () => {},
+      confirmComment,
+    });
+
+    expect(confirmComment.mock.calls).toEqual([
+      [{ postId: 'p1', postTitle: 'Post title', body: 'A very long comment' }],
+      [{ postId: 'p1', postTitle: 'Post title', body: 'Shorter' }],
+    ]);
+    expect(JSON.parse(toolTurnContent(requestBody(fetchMock, 2).messages, 2)).error).toMatch(
+      /make it shorter/,
+    );
+    expect(executeTool).toHaveBeenCalledTimes(1);
+    expect(executeTool).toHaveBeenCalledWith(tool, { postId: 'p1', body: 'Shorter' }, expect.anything());
+    expect(toolTurnContent(requestBody(fetchMock, 4).messages, 4)).toBe(
+      '{"comment":{"id":"c1","body":"Shorter"}}',
+    );
+    expect(result.reply).toBe('Posted shorter');
   });
 
   it('does not post a comment without a confirmation handler', async () => {
