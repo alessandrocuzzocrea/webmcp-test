@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { deletePost, listPosts, POSTS_CHANGED_EVENT, type Post } from '../api';
+import { formatDate } from '../formatDate';
 
 export default function HomePage() {
   const [posts, setPosts] = useState<Post[]>([]);
@@ -53,6 +54,9 @@ export default function HomePage() {
                 {post.title}
               </Link>
             </h2>
+            <p className="post-meta">
+              <time dateTime={post.createdAt}>{formatDate(post.createdAt)}</time>
+            </p>
             <p className="body">{post.body}</p>
             <div className="actions">
               <Link to={`/post/${post.id}/edit`} className="button-link">

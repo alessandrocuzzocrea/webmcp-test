@@ -35,10 +35,17 @@ describe('posts API', () => {
   it('creates a post with a trimmed title and returns 201', async () => {
     const res = await sendJson('/api/posts', 'POST', { title: '  Hello  ', body: 'World' });
     expect(res.status).toBe(201);
-    const post = (await res.json()) as { id: string; title: string; body: string };
+    const post = (await res.json()) as {
+      id: string;
+      title: string;
+      body: string;
+      createdAt: string;
+    };
     expect(post.id).toEqual(expect.any(String));
     expect(post.title).toBe('Hello');
     expect(post.body).toBe('World');
+    expect(post.createdAt).toEqual(expect.any(String));
+    expect(new Date(post.createdAt).toISOString()).toBe(post.createdAt);
   });
 
   it('lists posts newest first', async () => {
@@ -54,15 +61,25 @@ describe('posts API', () => {
   it('reads, updates, and deletes a post', async () => {
     const created = (await (
       await sendJson('/api/posts', 'POST', { title: 'Original', body: 'Body' })
-    ).json()) as { id: string };
+    ).json()) as { id: string; createdAt: string };
 
     const read = await send(`/api/posts/${created.id}`);
     expect(read.status).toBe(200);
-    expect(await read.json()).toEqual({ id: created.id, title: 'Original', body: 'Body' });
+    expect(await read.json()).toEqual({
+      id: created.id,
+      title: 'Original',
+      body: 'Body',
+      createdAt: created.createdAt,
+    });
 
     const updated = await sendJson(`/api/posts/${created.id}`, 'PUT', { title: ' Edited ', body: 'New body' });
     expect(updated.status).toBe(200);
-    expect(await updated.json()).toEqual({ id: created.id, title: 'Edited', body: 'New body' });
+    expect(await updated.json()).toEqual({
+      id: created.id,
+      title: 'Edited',
+      body: 'New body',
+      createdAt: created.createdAt,
+    });
 
     const deleted = await send(`/api/posts/${created.id}`, { method: 'DELETE' });
     expect(deleted.status).toBe(204);
@@ -94,13 +111,18 @@ describe('posts API', () => {
   it('rejects an invalid update and leaves the post unchanged', async () => {
     const created = (await (
       await sendJson('/api/posts', 'POST', { title: 'Original', body: 'Body' })
-    ).json()) as { id: string };
+    ).json()) as { id: string; createdAt: string };
 
     const res = await sendJson(`/api/posts/${created.id}`, 'PUT', { title: ' ', body: 'Changed' });
     expect(res.status).toBe(400);
 
     const read = await send(`/api/posts/${created.id}`);
-    expect(await read.json()).toEqual({ id: created.id, title: 'Original', body: 'Body' });
+    expect(await read.json()).toEqual({
+      id: created.id,
+      title: 'Original',
+      body: 'Body',
+      createdAt: created.createdAt,
+    });
   });
 
   it('returns 404 for unknown post ids', async () => {

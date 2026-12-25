@@ -5,6 +5,7 @@ export interface Post {
   id: string;
   title: string;
   body: string;
+  createdAt: string;
 }
 
 export interface Comment {
@@ -54,7 +55,7 @@ postsRouter.post('/', (req: Request, res: Response) => {
     res.status(400).json({ error: 'Title and body are required text fields' });
     return;
   }
-  const post: Post = { id: randomUUID(), ...input };
+  const post: Post = { id: randomUUID(), ...input, createdAt: new Date().toISOString() };
   posts.unshift(post);
   res.status(201).json(post);
 });

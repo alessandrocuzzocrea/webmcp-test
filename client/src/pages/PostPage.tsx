@@ -10,6 +10,7 @@ import {
   type Comment,
   type Post,
 } from '../api';
+import { formatDate } from '../formatDate';
 
 export default function PostPage() {
   const { id } = useParams();
@@ -85,6 +86,9 @@ export default function PostPage() {
   return (
     <article className="post">
       <h2>{post.title}</h2>
+      <p className="post-meta">
+        <time dateTime={post.createdAt}>{formatDate(post.createdAt)}</time>
+      </p>
       <p className="body">{post.body}</p>
       <div className="actions">
         <Link to={`/post/${post.id}/edit`} className="button-link">

@@ -281,6 +281,12 @@ button:hover {
   font-size: 1.25rem;
 }
 
+.post-meta {
+  margin: 0 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
 .post .body {
   margin: 0 0 0.75rem;
   white-space: pre-wrap;

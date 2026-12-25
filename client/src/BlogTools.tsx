@@ -62,8 +62,9 @@ const postSchema = {
     id: { type: 'string', description: 'Pass to the other post tools.' },
     title: { type: 'string', description: 'Headline of the post.' },
     body: { type: 'string', description: 'Text content of the post.' },
+    createdAt: { type: 'string', description: 'ISO 8601 timestamp when the post was created.' },
   },
-  required: ['id', 'title', 'body'],
+  required: ['id', 'title', 'body', 'createdAt'],
 };
 
 const commentSchema = {
