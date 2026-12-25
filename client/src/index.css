@@ -82,6 +82,24 @@ body {
   background: #f0f0f0;
 }
 
+.chat-thinking {
+  color: #666;
+}
+
+.chat-error {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  color: #a02020;
+  font-size: 0.875rem;
+  border-top: 1px solid #f0d0d0;
+  background: #fdecec;
+}
+
+.chat-form button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .chat-form {
   display: flex;
   gap: 0.5rem;

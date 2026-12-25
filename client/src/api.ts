@@ -9,6 +9,11 @@ export interface PostInput {
   body: string;
 }
 
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export const POSTS_CHANGED_EVENT = 'blog:posts-changed';
 
 function notifyPostsChanged(): void {
@@ -60,4 +65,13 @@ export async function updatePost(id: string, input: PostInput, signal?: AbortSig
 export async function deletePost(id: string, signal?: AbortSignal): Promise<void> {
   await request<void>(`/api/posts/${encodeURIComponent(id)}`, { method: 'DELETE', signal });
   notifyPostsChanged();
+}
+
+export function sendChat(turns: ChatTurn[], signal?: AbortSignal): Promise<{ reply: string }> {
+  return request<{ reply: string }>('/api/chat', {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({ messages: turns }),
+    signal,
+  });
 }
