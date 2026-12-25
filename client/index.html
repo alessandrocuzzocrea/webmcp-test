@@ -4,6 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Blog</title>
+    <script>
+      try {
+        const stored = JSON.parse(localStorage.getItem('blog:settings') || 'null');
+        const theme = stored && (stored.theme === 'light' || stored.theme === 'dark') ? stored.theme : null;
+        const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.dataset.theme = theme ?? (systemDark ? 'dark' : 'light');
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

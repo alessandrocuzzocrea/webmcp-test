@@ -1,8 +1,44 @@
+:root {
+  --bg: #fafafa;
+  --fg: #1a1a1a;
+  --muted: #666666;
+  --surface: #ffffff;
+  --border: #dddddd;
+  --border-strong: #bbbbbb;
+  --hover: #f0f0f0;
+  --accent: #1a5fb4;
+  --chat-user-bg: #1a5fb4;
+  --chat-user-fg: #ffffff;
+  --chat-assistant-bg: #f0f0f0;
+  --danger-bg: #fdecec;
+  --danger-border: #e5a0a0;
+  --danger-fg: #a02020;
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --bg: #141414;
+  --fg: #e8e8e8;
+  --muted: #9a9a9a;
+  --surface: #1e1e1e;
+  --border: #333333;
+  --border-strong: #555555;
+  --hover: #2a2a2a;
+  --accent: #6aa8ff;
+  --chat-user-bg: #2f6fd0;
+  --chat-user-fg: #ffffff;
+  --chat-assistant-bg: #2a2a2a;
+  --danger-bg: #3a1d1d;
+  --danger-border: #7a3838;
+  --danger-fg: #ffb0b0;
+  color-scheme: dark;
+}
+
 body {
   font-family: system-ui, sans-serif;
   margin: 0;
-  color: #1a1a1a;
-  background: #fafafa;
+  color: var(--fg);
+  background: var(--bg);
 }
 
 .layout {
@@ -18,6 +54,18 @@ body {
   padding: 2rem 1rem;
 }
 
+.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.site-header h1 {
+  margin: 0;
+}
+
 .chat {
   position: sticky;
   top: 0;
@@ -26,8 +74,8 @@ body {
   width: 360px;
   flex-shrink: 0;
   height: 100vh;
-  border-left: 1px solid #ddd;
-  background: #fff;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .chat-header {
@@ -35,7 +83,7 @@ body {
   align-items: baseline;
   justify-content: space-between;
   padding: 1rem;
-  border-bottom: 1px solid #ddd;
+  border-bottom: 1px solid var(--border);
 }
 
 .chat-header h2 {
@@ -45,7 +93,7 @@ body {
 
 .chat-status {
   font-size: 0.8rem;
-  color: #888;
+  color: var(--muted);
 }
 
 .chat-messages {
@@ -60,7 +108,7 @@ body {
 .chat-empty {
   margin: auto 0;
   text-align: center;
-  color: #666;
+  color: var(--muted);
 }
 
 .chat-message {
@@ -73,43 +121,43 @@ body {
 
 .chat-message.user {
   align-self: flex-end;
-  background: #1a5fb4;
-  color: #fff;
+  background: var(--chat-user-bg);
+  color: var(--chat-user-fg);
 }
 
 .chat-message.assistant {
   align-self: flex-start;
-  background: #f0f0f0;
+  background: var(--chat-assistant-bg);
 }
 
 .chat-thinking {
-  color: #666;
+  color: var(--muted);
 }
 
 .chat-error {
   margin: 0;
   padding: 0.5rem 0.75rem;
-  color: #a02020;
+  color: var(--danger-fg);
   font-size: 0.875rem;
-  border-top: 1px solid #f0d0d0;
-  background: #fdecec;
-}
-
-.chat-form button:disabled {
-  opacity: 0.6;
-  cursor: default;
+  border-top: 1px solid var(--danger-border);
+  background: var(--danger-bg);
 }
 
 .chat-form {
   display: flex;
   gap: 0.5rem;
   padding: 0.75rem;
-  border-top: 1px solid #ddd;
+  border-top: 1px solid var(--border);
 }
 
 .chat-form textarea {
   flex: 1;
   resize: none;
+}
+
+.chat-form button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 @media (max-width: 800px) {
@@ -122,19 +170,20 @@ body {
     width: 100%;
     height: 50vh;
     border-left: none;
-    border-top: 1px solid #ddd;
+    border-top: 1px solid var(--border);
   }
 }
 
 .error {
   padding: 0.5rem 0.75rem;
-  border: 1px solid #e5a0a0;
-  background: #fdecec;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
   border-radius: 6px;
 }
 
 .empty {
-  color: #666;
+  color: var(--muted);
 }
 
 .post-form {
@@ -147,8 +196,10 @@ input,
 textarea {
   font: inherit;
   padding: 0.5rem;
-  border: 1px solid #ccc;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
+  background: var(--surface);
+  color: var(--fg);
 }
 
 textarea {
@@ -158,14 +209,15 @@ textarea {
 button {
   font: inherit;
   padding: 0.4rem 0.8rem;
-  border: 1px solid #bbb;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
+  color: var(--fg);
   cursor: pointer;
 }
 
 button:hover {
-  background: #f0f0f0;
+  background: var(--hover);
 }
 
 .posts {
@@ -176,8 +228,8 @@ button:hover {
 }
 
 .post {
-  background: #fff;
-  border: 1px solid #ddd;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 1rem;
 }
@@ -204,7 +256,7 @@ button:hover {
 }
 
 a {
-  color: #1a5fb4;
+  color: var(--accent);
 }
 
 .brand {
@@ -224,13 +276,53 @@ a {
 .button-link {
   font: inherit;
   padding: 0.4rem 0.8rem;
-  border: 1px solid #bbb;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
   color: inherit;
   text-decoration: none;
 }
 
 .button-link:hover {
-  background: #f0f0f0;
+  background: var(--hover);
+}
+
+.settings {
+  display: grid;
+  gap: 1.25rem;
+  margin-top: 1rem;
+}
+
+.setting {
+  display: grid;
+  gap: 0.4rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.setting-label {
+  font-weight: 600;
+  padding: 0;
+}
+
+.setting-hint {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.theme-options {
+  display: flex;
+  gap: 1rem;
+}
+
+.theme-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+
+.settings > button {
+  justify-self: start;
 }
