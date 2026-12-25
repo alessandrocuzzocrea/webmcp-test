@@ -114,3 +114,91 @@ describe('posts API', () => {
     expect(del.status).toBe(404);
   });
 });
+
+describe('comments API', () => {
+  async function createPost(title = 'Post'): Promise<string> {
+    const res = await sendJson('/api/posts', 'POST', { title, body: 'Body' });
+    const post = (await res.json()) as { id: string };
+    return post.id;
+  }
+
+  it('creates comments with trimmed bodies and lists them oldest first', async () => {
+    const postId = await createPost();
+    const otherPostId = await createPost('Other');
+
+    const first = await sendJson(`/api/posts/${postId}/comments`, 'POST', { body: '  First  ' });
+    expect(first.status).toBe(201);
+    const firstComment = (await first.json()) as { id: string; body: string };
+    expect(firstComment.id).toEqual(expect.any(String));
+    expect(firstComment.body).toBe('First');
+
+    const second = await sendJson(`/api/posts/${postId}/comments`, 'POST', { body: 'Second' });
+    expect(second.status).toBe(201);
+    const secondComment = (await second.json()) as { id: string; body: string };
+
+    const list = await send(`/api/posts/${postId}/comments`);
+    expect(list.status).toBe(200);
+    expect(await list.json()).toEqual([firstComment, secondComment]);
+
+    const otherList = await send(`/api/posts/${otherPostId}/comments`);
+    expect(await otherList.json()).toEqual([]);
+
+    const deleted = await send(`/api/posts/${postId}/comments/${firstComment.id}`, {
+      method: 'DELETE',
+    });
+    expect(deleted.status).toBe(204);
+
+    const afterDelete = await send(`/api/posts/${postId}/comments`);
+    expect(await afterDelete.json()).toEqual([secondComment]);
+  });
+
+  it('rejects invalid comment payloads without storing a comment', async () => {
+    const postId = await createPost();
+    const invalidPayloads: unknown[] = [
+      undefined,
+      'text',
+      [],
+      {},
+      { body: '   ' },
+      { body: 123 },
+    ];
+    for (const payload of invalidPayloads) {
+      const res = await sendJson(`/api/posts/${postId}/comments`, 'POST', payload);
+      expect(res.status).toBe(400);
+    }
+
+    const list = await send(`/api/posts/${postId}/comments`);
+    expect(await list.json()).toEqual([]);
+  });
+
+  it('returns 404 for unknown posts and comments, and removes comments with their post', async () => {
+    const postId = await createPost();
+    const comment = (await (
+      await sendJson(`/api/posts/${postId}/comments`, 'POST', { body: 'Hi' })
+    ).json()) as { id: string };
+
+    const listUnknownPost = await send('/api/posts/unknown/comments');
+    expect(listUnknownPost.status).toBe(404);
+
+    const createOnUnknownPost = await sendJson('/api/posts/unknown/comments', 'POST', {
+      body: 'Hi',
+    });
+    expect(createOnUnknownPost.status).toBe(404);
+
+    const deleteUnknownComment = await send(`/api/posts/${postId}/comments/unknown`, {
+      method: 'DELETE',
+    });
+    expect(deleteUnknownComment.status).toBe(404);
+
+    const deleteOnUnknownPost = await send(`/api/posts/unknown/comments/${comment.id}`, {
+      method: 'DELETE',
+    });
+    expect(deleteOnUnknownPost.status).toBe(404);
+
+    const deletePost = await send(`/api/posts/${postId}`, { method: 'DELETE' });
+    expect(deletePost.status).toBe(204);
+
+    const listAfterPostDelete = await send(`/api/posts/${postId}/comments`);
+    expect(listAfterPostDelete.status).toBe(404);
+  });
+});

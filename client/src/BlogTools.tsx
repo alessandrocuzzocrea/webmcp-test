@@ -1,11 +1,25 @@
 import { useWebMCP } from 'use-webmcp-tool';
-import { createPost, deletePost, getPost, listPosts, updatePost, type Post } from './api';
+import {
+  createComment,
+  createPost,
+  deleteComment,
+  deletePost,
+  getPost,
+  listComments,
+  listPosts,
+  updatePost,
+  type Comment,
+  type Post,
+} from './api';
 import { loadSettings, saveSettings, type Settings, type Theme } from './settings';
 
 type ToolError = { error: string };
 type ListPostsResult = { posts: Post[] } | ToolError;
 type PostResult = { post: Post } | ToolError;
 type DeletePostResult = { deleted: string } | ToolError;
+type CommentsResult = { comments: Comment[] } | ToolError;
+type CommentResult = { comment: Comment } | ToolError;
+type DeleteCommentResult = { deleted: string } | ToolError;
 type SettingsResult = { settings: Settings } | ToolError;
 
 interface UpdateSettingsInput {
@@ -28,6 +42,20 @@ interface UpdatePostInput {
   body?: string;
 }
 
+interface CommentPostInput {
+  postId: string;
+}
+
+interface CreateCommentInput {
+  postId: string;
+  body: string;
+}
+
+interface DeleteCommentInput {
+  postId: string;
+  commentId: string;
+}
+
 const postSchema = {
   type: 'object',
   properties: {
@@ -36,6 +64,15 @@ const postSchema = {
     body: { type: 'string', description: 'Text content of the post.' },
   },
   required: ['id', 'title', 'body'],
+};
+
+const commentSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', description: 'Pass to the other comment tools.' },
+    body: { type: 'string', description: 'Text content of the comment.' },
+  },
+  required: ['id', 'body'],
 };
 
 const errorOutputSchema = {
@@ -63,6 +100,28 @@ const postOutputSchema = {
       type: 'object',
       properties: { post: postSchema },
       required: ['post'],
+    },
+    errorOutputSchema,
+  ],
+};
+
+const commentsOutputSchema = {
+  anyOf: [
+    {
+      type: 'object',
+      properties: { comments: { type: 'array', items: commentSchema } },
+      required: ['comments'],
+    },
+    errorOutputSchema,
+  ],
+};
+
+const commentOutputSchema = {
+  anyOf: [
+    {
+      type: 'object',
+      properties: { comment: commentSchema },
+      required: ['comment'],
     },
     errorOutputSchema,
   ],
@@ -228,6 +287,94 @@ export default function BlogTools() {
       try {
         await deletePost(id, signal);
         return { deleted: id };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { error: errorMessage(error) };
+      }
+    },
+  });
+
+  useWebMCP<CommentPostInput, CommentsResult>({
+    name: 'list_comments',
+    description:
+      'Lists the comments on one blog post, oldest first. Use when the user asks what comments a post has or needs a comment ID for another tool.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        postId: { type: 'string', description: 'Identifier of the post whose comments to read.' },
+      },
+      required: ['postId'],
+    },
+    outputSchema: commentsOutputSchema,
+    annotations: { readOnlyHint: true, untrustedContentHint: true },
+    async execute({ postId }, { signal }) {
+      if (typeof postId !== 'string' || !postId) {
+        return { error: 'Pass the ID of the post; list_posts returns valid IDs.' };
+      }
+      try {
+        return { comments: await listComments(postId, signal) };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { error: errorMessage(error) };
+      }
+    },
+  });
+
+  useWebMCP<CreateCommentInput, CommentResult>({
+    name: 'create_comment',
+    description: 'Adds a comment to an existing blog post. Use when the user asks to comment on a post.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        postId: { type: 'string', description: 'Identifier of the post to comment on.' },
+        body: { type: 'string', description: 'Text content of the comment.' },
+      },
+      required: ['postId', 'body'],
+    },
+    outputSchema: commentOutputSchema,
+    annotations: { readOnlyHint: false, untrustedContentHint: true },
+    async execute({ postId, body }, { signal }) {
+      if (typeof postId !== 'string' || !postId) {
+        return { error: 'Pass the ID of the post; list_posts returns valid IDs.' };
+      }
+      if (typeof body !== 'string') {
+        return { error: 'Pass the comment body as text.' };
+      }
+      if (!body.trim()) {
+        return { error: 'The comment body must not be blank.' };
+      }
+      try {
+        return { comment: await createComment(postId, body.trim(), signal) };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { error: errorMessage(error) };
+      }
+    },
+  });
+
+  useWebMCP<DeleteCommentInput, DeleteCommentResult>({
+    name: 'delete_comment',
+    description:
+      'Permanently deletes a comment from a blog post. Use only when the user explicitly asks to remove a comment.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        postId: { type: 'string', description: 'Identifier of the post the comment belongs to.' },
+        commentId: { type: 'string', description: 'Identifier of the comment to delete.' },
+      },
+      required: ['postId', 'commentId'],
+    },
+    annotations: { readOnlyHint: false, consequentialHint: true },
+    async execute({ postId, commentId }, { signal }) {
+      if (typeof postId !== 'string' || !postId) {
+        return { error: 'Pass the ID of the post; list_posts returns valid IDs.' };
+      }
+      if (typeof commentId !== 'string' || !commentId) {
+        return { error: 'Pass the ID of the comment to delete; list_comments returns valid IDs.' };
+      }
+      try {
+        await deleteComment(postId, commentId, signal);
+        return { deleted: commentId };
       } catch (error) {
         if (signal.aborted) throw error;
         return { error: errorMessage(error) };

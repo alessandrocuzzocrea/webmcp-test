@@ -9,6 +9,11 @@ export interface PostInput {
   body: string;
 }
 
+export interface Comment {
+  id: string;
+  body: string;
+}
+
 export interface ToolCall {
   id: string;
   type: 'function';
@@ -31,9 +36,14 @@ export interface ChatResponse {
 }
 
 export const POSTS_CHANGED_EVENT = 'blog:posts-changed';
+export const COMMENTS_CHANGED_EVENT = 'blog:comments-changed';
 
 function notifyPostsChanged(): void {
   window.dispatchEvent(new Event(POSTS_CHANGED_EVENT));
+}
+
+function notifyCommentsChanged(): void {
+  window.dispatchEvent(new Event(COMMENTS_CHANGED_EVENT));
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -81,6 +91,37 @@ export async function updatePost(id: string, input: PostInput, signal?: AbortSig
 export async function deletePost(id: string, signal?: AbortSignal): Promise<void> {
   await request<void>(`/api/posts/${encodeURIComponent(id)}`, { method: 'DELETE', signal });
   notifyPostsChanged();
+}
+
+export function listComments(postId: string, signal?: AbortSignal): Promise<Comment[]> {
+  return request<Comment[]>(`/api/posts/${encodeURIComponent(postId)}/comments`, { signal });
+}
+
+export async function createComment(
+  postId: string,
+  body: string,
+  signal?: AbortSignal,
+): Promise<Comment> {
+  const comment = await request<Comment>(`/api/posts/${encodeURIComponent(postId)}/comments`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({ body }),
+    signal,
+  });
+  notifyCommentsChanged();
+  return comment;
+}
+
+export async function deleteComment(
+  postId: string,
+  commentId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await request<void>(
+    `/api/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}`,
+    { method: 'DELETE', signal },
+  );
+  notifyCommentsChanged();
 }
 
 export function sendChat(turns: ChatTurn[], tools: ChatTool[], signal?: AbortSignal): Promise<ChatResponse> {
