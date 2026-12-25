@@ -83,6 +83,11 @@ button:hover {
   gap: 0.5rem;
 }
 
+.toolbar {
+  display: flex;
+  margin: 1rem 0;
+}
+
 a {
   color: #1a5fb4;
 }

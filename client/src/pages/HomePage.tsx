@@ -1,11 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { createPost, deletePost, listPosts, type Post } from '../api';
+import { deletePost, listPosts, type Post } from '../api';
 
 export default function HomePage() {
   const [posts, setPosts] = useState<Post[]>([]);
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -15,19 +13,6 @@ export default function HomePage() {
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoaded(true));
   }, []);
-
-  async function handleCreate(event: FormEvent) {
-    event.preventDefault();
-    setError(null);
-    try {
-      const post = await createPost({ title, body });
-      setPosts((prev) => [post, ...prev]);
-      setTitle('');
-      setBody('');
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
 
   async function handleDelete(id: string) {
     setError(null);
@@ -41,28 +26,17 @@ export default function HomePage() {
 
   return (
     <>
+      <div className="toolbar">
+        <Link to="/post/new" className="button-link">
+          New post
+        </Link>
+      </div>
+
       {error && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
-
-      <form onSubmit={handleCreate} className="post-form">
-        <input
-          aria-label="Title"
-          placeholder="Post title"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-        <textarea
-          aria-label="Body"
-          placeholder="Post body"
-          rows={4}
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-        />
-        <button type="submit">Create post</button>
-      </form>
 
       {loaded && posts.length === 0 && <p className="empty">No posts yet.</p>}
 
