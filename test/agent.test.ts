@@ -17,6 +17,10 @@ function chatResponse(message: Record<string, unknown>, finishReason = 'stop') {
   });
 }
 
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
 function requestBody(fetchMock: Mock, index = 0) {
   const init = fetchMock.mock.calls[index][1] as RequestInit;
   return JSON.parse(init.body as string) as { messages: ChatTurn[]; tools?: unknown[] };
@@ -101,6 +105,174 @@ describe('runAgentTurn', () => {
       ],
     });
     expect(statuses).toEqual(['Thinking…', 'Using create_post…', 'Thinking…']);
+  });
+
+  it('previews a comment and posts it only after the user confirms', async () => {
+    const tool = fakeTool('create_comment');
+    const executeTool = vi.fn().mockResolvedValue('{"comment":{"id":"c1","body":"Nice"}}');
+    stubDocument({ getTools: vi.fn().mockResolvedValue([tool]), executeTool });
+
+    const toolCalls = [
+      {
+        id: 'call_1',
+        type: 'function',
+        function: { name: 'create_comment', arguments: '{"postId":"p1","body":"  Nice  "}' },
+      },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(jsonResponse({ id: 'p1', title: 'Post title', body: 'Body' }))
+      .mockResolvedValueOnce(chatResponse({ content: 'Posted' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const controller = new AbortController();
+    const confirmComment = vi.fn().mockResolvedValue(true);
+    const statuses: string[] = [];
+    const result = await runAgentTurn([{ role: 'user', content: 'Comment on p1' }], {
+      signal: controller.signal,
+      onStatus: (status) => statuses.push(status),
+      confirmComment,
+    });
+
+    expect(confirmComment).toHaveBeenCalledWith({ postId: 'p1', postTitle: 'Post title', body: 'Nice' });
+    expect(executeTool).toHaveBeenCalledWith(
+      tool,
+      { postId: 'p1', body: 'Nice' },
+      { signal: controller.signal },
+    );
+    expect(statuses).toEqual(['Thinking…', 'Waiting for confirmation…', 'Using create_comment…', 'Thinking…']);
+    expect(toolTurnContent(requestBody(fetchMock, 2).messages, 2)).toBe(
+      '{"comment":{"id":"c1","body":"Nice"}}',
+    );
+    expect(result.reply).toBe('Posted');
+  });
+
+  it('does not post a comment when the user declines', async () => {
+    const tool = fakeTool('create_comment');
+    const executeTool = vi.fn();
+    stubDocument({ getTools: vi.fn().mockResolvedValue([tool]), executeTool });
+
+    const toolCalls = [
+      {
+        id: 'call_1',
+        type: 'function',
+        function: { name: 'create_comment', arguments: '{"postId":"p1","body":"Nice"}' },
+      },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(jsonResponse({ id: 'p1', title: 'Post title', body: 'Body' }))
+      .mockResolvedValueOnce(chatResponse({ content: 'Okay, cancelled' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const confirmComment = vi.fn().mockResolvedValue(false);
+    const result = await runAgentTurn([{ role: 'user', content: 'Comment on p1' }], {
+      signal: new AbortController().signal,
+      onStatus: () => {},
+      confirmComment,
+    });
+
+    expect(confirmComment).toHaveBeenCalledTimes(1);
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(JSON.parse(toolTurnContent(requestBody(fetchMock, 2).messages, 2)).error).toMatch(/declined/);
+    expect(result.reply).toBe('Okay, cancelled');
+  });
+
+  it('does not post a comment without a confirmation handler', async () => {
+    const tool = fakeTool('create_comment');
+    const executeTool = vi.fn();
+    stubDocument({ getTools: vi.fn().mockResolvedValue([tool]), executeTool });
+
+    const toolCalls = [
+      {
+        id: 'call_1',
+        type: 'function',
+        function: { name: 'create_comment', arguments: '{"postId":"p1","body":"Nice"}' },
+      },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(chatResponse({ content: 'Cannot confirm' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await runAgentTurn([{ role: 'user', content: 'Comment on p1' }], {
+      signal: new AbortController().signal,
+      onStatus: () => {},
+    });
+
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(toolTurnContent(requestBody(fetchMock, 1).messages, 2)).error).toMatch(
+      /requires user confirmation/,
+    );
+    expect(result.reply).toBe('Cannot confirm');
+  });
+
+  it('skips confirmation when comment arguments are invalid', async () => {
+    const tool = fakeTool('create_comment');
+    const executeTool = vi.fn().mockResolvedValue('{"error":"The comment body must not be blank."}');
+    stubDocument({ getTools: vi.fn().mockResolvedValue([tool]), executeTool });
+
+    const toolCalls = [
+      {
+        id: 'call_1',
+        type: 'function',
+        function: { name: 'create_comment', arguments: '{"postId":"p1","body":"   "}' },
+      },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(chatResponse({ content: 'Retried' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const confirmComment = vi.fn();
+    await runAgentTurn([{ role: 'user', content: 'Comment on p1' }], {
+      signal: new AbortController().signal,
+      onStatus: () => {},
+      confirmComment,
+    });
+
+    expect(confirmComment).not.toHaveBeenCalled();
+    expect(executeTool).toHaveBeenCalledWith(tool, { postId: 'p1', body: '   ' }, expect.anything());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports a missing post without asking for confirmation', async () => {
+    const tool = fakeTool('create_comment');
+    const executeTool = vi.fn();
+    stubDocument({ getTools: vi.fn().mockResolvedValue([tool]), executeTool });
+
+    const toolCalls = [
+      {
+        id: 'call_1',
+        type: 'function',
+        function: { name: 'create_comment', arguments: '{"postId":"missing","body":"Nice"}' },
+      },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(jsonResponse({ error: 'Post not found' }, 404))
+      .mockResolvedValueOnce(chatResponse({ content: 'Post missing' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const confirmComment = vi.fn();
+    const result = await runAgentTurn([{ role: 'user', content: 'Comment on missing' }], {
+      signal: new AbortController().signal,
+      onStatus: () => {},
+      confirmComment,
+    });
+
+    expect(confirmComment).not.toHaveBeenCalled();
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(JSON.parse(toolTurnContent(requestBody(fetchMock, 2).messages, 2))).toEqual({
+      error: 'Post not found',
+    });
+    expect(result.reply).toBe('Post missing');
   });
 
   it('tells the model when a requested tool is not available', async () => {

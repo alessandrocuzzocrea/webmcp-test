@@ -1,4 +1,4 @@
-import { sendChat, type ChatTool, type ChatTurn, type ToolCall } from './api';
+import { getPost, sendChat, type ChatTool, type ChatTurn, type ToolCall } from './api';
 
 const MAX_TOOL_ROUNDS = 6;
 
@@ -7,9 +7,16 @@ interface ToolSession {
   registered: Map<string, WebMCP.Tool>;
 }
 
+export interface CommentPreview {
+  postId: string;
+  postTitle: string;
+  body: string;
+}
+
 export interface AgentRunOptions {
   signal: AbortSignal;
   onStatus: (status: string) => void;
+  confirmComment?: (preview: CommentPreview) => Promise<boolean>;
 }
 
 export interface AgentRunResult {
@@ -38,24 +45,36 @@ async function discoverTools(): Promise<ToolSession> {
   };
 }
 
-async function runToolCall(
-  registry: WebMCP.ModelContext,
-  tool: WebMCP.Tool,
-  call: ToolCall,
-  signal: AbortSignal,
-): Promise<string> {
+type ParsedToolArgs = { args: Record<string, unknown> } | { error: string };
+
+function parseToolArgs(call: ToolCall): ParsedToolArgs {
   let args: unknown;
   try {
     args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
   } catch (error) {
-    return JSON.stringify({ error: `Invalid JSON arguments for ${tool.name}: ${errorText(error)}` });
+    return {
+      error: JSON.stringify({
+        error: `Invalid JSON arguments for ${call.function.name}: ${errorText(error)}`,
+      }),
+    };
   }
   if (typeof args !== 'object' || args === null || Array.isArray(args)) {
-    return JSON.stringify({ error: `Arguments for ${tool.name} must be a JSON object.` });
+    return {
+      error: JSON.stringify({ error: `Arguments for ${call.function.name} must be a JSON object.` }),
+    };
   }
+  return { args: args as Record<string, unknown> };
+}
+
+async function executeTool(
+  registry: WebMCP.ModelContext,
+  tool: WebMCP.Tool,
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<string> {
   try {
     try {
-      return await registry.executeTool(tool, args as Record<string, unknown>, { signal });
+      return await registry.executeTool(tool, args, { signal });
     } catch (error) {
       // Chrome < 155 only accepts stringified input.
       if (error instanceof Error && error.message.startsWith('Failed to parse input')) {
@@ -66,6 +85,88 @@ async function runToolCall(
   } catch (error) {
     return JSON.stringify({ error: errorText(error) });
   }
+}
+
+async function runToolCall(
+  registry: WebMCP.ModelContext,
+  tool: WebMCP.Tool,
+  call: ToolCall,
+  signal: AbortSignal,
+): Promise<string> {
+  const parsed = parseToolArgs(call);
+  if ('error' in parsed) return parsed.error;
+  return executeTool(registry, tool, parsed.args, signal);
+}
+
+function waitForConfirmation(
+  confirm: (preview: CommentPreview) => Promise<boolean>,
+  preview: CommentPreview,
+  signal: AbortSignal,
+): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve(confirm(preview)).then(
+      (approved) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(approved);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+async function runCommentCreation(
+  registry: WebMCP.ModelContext,
+  tool: WebMCP.Tool,
+  call: ToolCall,
+  options: AgentRunOptions,
+): Promise<string> {
+  const parsed = parseToolArgs(call);
+  if ('error' in parsed) return parsed.error;
+
+  const { postId, body } = parsed.args;
+  if (typeof postId !== 'string' || !postId || typeof body !== 'string' || !body.trim()) {
+    options.onStatus('Using create_comment…');
+    return executeTool(registry, tool, parsed.args, options.signal);
+  }
+  if (!options.confirmComment) {
+    return JSON.stringify({
+      error: 'Posting a comment requires user confirmation, which is not available in this chat.',
+    });
+  }
+
+  let postTitle: string;
+  try {
+    postTitle = (await getPost(postId, options.signal)).title;
+  } catch (error) {
+    if (options.signal.aborted) throw error;
+    return JSON.stringify({ error: errorText(error) });
+  }
+
+  const confirmedBody = body.trim();
+  options.onStatus('Waiting for confirmation…');
+  const approved = await waitForConfirmation(
+    options.confirmComment,
+    { postId, postTitle, body: confirmedBody },
+    options.signal,
+  );
+  if (!approved) {
+    return JSON.stringify({
+      error:
+        'The user declined to post this comment. It was not posted; do not retry unless the user explicitly asks.',
+    });
+  }
+
+  options.onStatus('Using create_comment…');
+  return executeTool(registry, tool, { ...parsed.args, postId, body: confirmedBody }, options.signal);
 }
 
 export async function runAgentTurn(history: ChatTurn[], options: AgentRunOptions): Promise<AgentRunResult> {
@@ -88,12 +189,17 @@ export async function runAgentTurn(history: ChatTurn[], options: AgentRunOptions
       turns.push(assistantTurn);
 
       for (const call of message.tool_calls) {
-        options.onStatus(`Using ${call.function.name}…`);
         const tool = session.registered.get(call.function.name);
-        const result =
-          registry && tool
-            ? await runToolCall(registry, tool, call, options.signal)
-            : JSON.stringify({ error: `Tool "${call.function.name}" is not available on this page.` });
+        let result: string;
+        if (!registry || !tool) {
+          options.onStatus(`Using ${call.function.name}…`);
+          result = JSON.stringify({ error: `Tool "${call.function.name}" is not available on this page.` });
+        } else if (call.function.name === 'create_comment') {
+          result = await runCommentCreation(registry, tool, call, options);
+        } else {
+          options.onStatus(`Using ${call.function.name}…`);
+          result = await runToolCall(registry, tool, call, options.signal);
+        }
         const toolTurn: ChatTurn = { role: 'tool', tool_call_id: call.id, content: result };
         conversation.push(toolTurn);
         turns.push(toolTurn);

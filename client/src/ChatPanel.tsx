@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { runAgentTurn } from './agent';
+import { runAgentTurn, type CommentPreview } from './agent';
 import type { ChatTurn } from './api';
 
 interface ChatMessage {
@@ -13,17 +13,40 @@ export default function ChatPanel() {
   const [draft, setDraft] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingComment, setPendingComment] = useState<CommentPreview | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const historyRef = useRef<ChatTurn[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const confirmResolveRef = useRef<((approved: boolean) => void) | null>(null);
   const sending = status !== null;
 
   useEffect(() => {
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [messages, status, error]);
+  }, [messages, status, error, pendingComment]);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      confirmResolveRef.current = null;
+    },
+    [],
+  );
+
+  function promptForComment(preview: CommentPreview): Promise<boolean> {
+    return new Promise((resolve) => {
+      confirmResolveRef.current = (approved) => {
+        confirmResolveRef.current = null;
+        setPendingComment(null);
+        resolve(approved);
+      };
+      setPendingComment(preview);
+    });
+  }
+
+  function resolveComment(approved: boolean) {
+    confirmResolveRef.current?.(approved);
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -40,6 +63,7 @@ export default function ChatPanel() {
       const result = await runAgentTurn(startingHistory, {
         signal: controller.signal,
         onStatus: setStatus,
+        confirmComment: promptForComment,
       });
       historyRef.current = [...startingHistory, ...result.turns];
       setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: 'assistant', text: result.reply }]);
@@ -47,6 +71,8 @@ export default function ChatPanel() {
       historyRef.current = startingHistory;
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e));
     } finally {
+      confirmResolveRef.current = null;
+      setPendingComment(null);
       if (abortRef.current === controller) {
         abortRef.current = null;
         setStatus(null);
@@ -78,7 +104,22 @@ export default function ChatPanel() {
             </div>
           ))
         )}
-        {status && <div className="chat-message assistant chat-thinking">{status}</div>}
+        {pendingComment && (
+          <div className="chat-confirm" role="group" aria-label="Confirm comment">
+            <p className="chat-confirm-heading">Post this comment?</p>
+            <p className="chat-confirm-meta">On post: {pendingComment.postTitle}</p>
+            <p className="chat-confirm-body">{pendingComment.body}</p>
+            <div className="actions">
+              <button type="button" onClick={() => resolveComment(true)}>
+                Post comment
+              </button>
+              <button type="button" onClick={() => resolveComment(false)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+        {status && !pendingComment && <div className="chat-message assistant chat-thinking">{status}</div>}
       </div>
 
       {error && (
