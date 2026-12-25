@@ -5,11 +5,17 @@ import path from 'node:path';
 const app = express();
 const port = Number(process.env.PORT) || 3000;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-app.use(express.static(path.join(__dirname, '..', 'public')));
+const projectRoot = path.resolve(__dirname, '..');
+const clientDist = path.join(projectRoot, 'dist', 'client');
 
 app.get('/api/hello', (_req: Request, res: Response) => {
   res.json({ message: 'Hello World' });
+});
+
+app.use(express.static(clientDist));
+
+app.get('/{*splat}', (_req: Request, res: Response) => {
+  res.sendFile(path.join(clientDist, 'index.html'));
 });
 
 app.listen(port, () => {
