@@ -1,0 +1,212 @@
+import { useWebMCP } from 'use-webmcp-tool';
+import { createPost, deletePost, getPost, listPosts, updatePost, type Post } from './api';
+
+type ToolError = { error: string };
+type ListPostsResult = { posts: Post[] } | ToolError;
+type PostResult = { post: Post } | ToolError;
+type DeletePostResult = { deleted: string } | ToolError;
+
+interface IdInput {
+  id: string;
+}
+
+interface CreatePostInput {
+  title: string;
+  body: string;
+}
+
+interface UpdatePostInput {
+  id: string;
+  title?: string;
+  body?: string;
+}
+
+const postSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', description: 'Pass to the other post tools.' },
+    title: { type: 'string', description: 'Headline of the post.' },
+    body: { type: 'string', description: 'Text content of the post.' },
+  },
+  required: ['id', 'title', 'body'],
+};
+
+const errorOutputSchema = {
+  type: 'object',
+  properties: {
+    error: { type: 'string', description: 'What went wrong and how to fix the input.' },
+  },
+  required: ['error'],
+};
+
+const postsOutputSchema = {
+  anyOf: [
+    {
+      type: 'object',
+      properties: { posts: { type: 'array', items: postSchema } },
+      required: ['posts'],
+    },
+    errorOutputSchema,
+  ],
+};
+
+const postOutputSchema = {
+  anyOf: [
+    {
+      type: 'object',
+      properties: { post: postSchema },
+      required: ['post'],
+    },
+    errorOutputSchema,
+  ],
+};
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export default function BlogTools() {
+  useWebMCP<Record<string, never>, ListPostsResult>({
+    name: 'list_posts',
+    description:
+      'Lists every blog post, newest first. Use when the user wants an overview of the blog or needs a post ID for another tool.',
+    inputSchema: { type: 'object', properties: {} },
+    outputSchema: postsOutputSchema,
+    annotations: { readOnlyHint: true, untrustedContentHint: true },
+    async execute(_input, { signal }) {
+      try {
+        return { posts: await listPosts(signal) };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { error: errorMessage(error) };
+      }
+    },
+  });
+
+  useWebMCP<IdInput, PostResult>({
+    name: 'get_post',
+    description: 'Reads one blog post in full. Use when the user refers to a specific post by ID.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Identifier of the post to read.' },
+      },
+      required: ['id'],
+    },
+    outputSchema: postOutputSchema,
+    annotations: { readOnlyHint: true, untrustedContentHint: true },
+    async execute({ id }, { signal }) {
+      if (typeof id !== 'string' || !id) {
+        return { error: 'Pass the ID of the post to read; list_posts returns valid IDs.' };
+      }
+      try {
+        return { post: await getPost(id, signal) };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { error: errorMessage(error) };
+      }
+    },
+  });
+
+  useWebMCP<CreatePostInput, PostResult>({
+    name: 'create_post',
+    description: 'Publishes a new blog post. Use when the user asks to write or publish a post.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Headline for the new post.' },
+        body: { type: 'string', description: 'Text content for the new post.' },
+      },
+      required: ['title', 'body'],
+    },
+    outputSchema: postOutputSchema,
+    annotations: { readOnlyHint: false, untrustedContentHint: true },
+    async execute({ title, body }, { signal }) {
+      if (typeof title !== 'string' || typeof body !== 'string') {
+        return { error: 'Pass the title and body as text.' };
+      }
+      if (!title.trim()) {
+        return { error: 'The title must not be blank.' };
+      }
+      try {
+        return { post: await createPost({ title: title.trim(), body }, signal) };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { error: errorMessage(error) };
+      }
+    },
+  });
+
+  useWebMCP<UpdatePostInput, PostResult>({
+    name: 'update_post',
+    description:
+      'Changes the title, the body, or both of an existing blog post. Use when the user asks to revise or correct a post.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Identifier of the post to change.' },
+        title: { type: 'string', description: 'New headline; omit to keep the current one.' },
+        body: { type: 'string', description: 'New text content; omit to keep the current one.' },
+      },
+      required: ['id'],
+    },
+    outputSchema: postOutputSchema,
+    annotations: { readOnlyHint: false, untrustedContentHint: true },
+    async execute({ id, title, body }, { signal }) {
+      if (typeof id !== 'string' || !id) {
+        return { error: 'Pass the ID of the post to change; list_posts returns valid IDs.' };
+      }
+      if (title !== undefined && typeof title !== 'string') {
+        return { error: 'The title must be text.' };
+      }
+      if (body !== undefined && typeof body !== 'string') {
+        return { error: 'The body must be text.' };
+      }
+      if (title === undefined && body === undefined) {
+        return { error: 'Pass a new title, a new body, or both.' };
+      }
+      if (title !== undefined && !title.trim()) {
+        return { error: 'The title must not be blank.' };
+      }
+      try {
+        const current = await getPost(id, signal);
+        const updated = await updatePost(
+          id,
+          { title: title !== undefined ? title.trim() : current.title, body: body ?? current.body },
+          signal,
+        );
+        return { post: updated };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { error: errorMessage(error) };
+      }
+    },
+  });
+
+  useWebMCP<IdInput, DeletePostResult>({
+    name: 'delete_post',
+    description: 'Permanently deletes a blog post. Use only when the user explicitly asks to remove a post.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Identifier of the post to delete.' },
+      },
+      required: ['id'],
+    },
+    annotations: { readOnlyHint: false, consequentialHint: true },
+    async execute({ id }, { signal }) {
+      if (typeof id !== 'string' || !id) {
+        return { error: 'Pass the ID of the post to delete; list_posts returns valid IDs.' };
+      }
+      try {
+        await deletePost(id, signal);
+        return { deleted: id };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { error: errorMessage(error) };
+      }
+    },
+  });
+
+  return null;
+}

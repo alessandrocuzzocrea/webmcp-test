@@ -1,4 +1,5 @@
 import { BrowserRouter, Link, Route, Routes } from 'react-router';
+import BlogTools from './BlogTools';
 import HomePage from './pages/HomePage';
 import PostPage from './pages/PostPage';
 import EditPage from './pages/EditPage';
@@ -7,6 +8,7 @@ import NewPostPage from './pages/NewPostPage';
 export default function App() {
   return (
     <BrowserRouter>
+      <BlogTools />
       <main className="page">
         <h1>
           <Link to="/" className="brand">

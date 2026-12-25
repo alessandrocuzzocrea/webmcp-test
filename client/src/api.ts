@@ -9,6 +9,12 @@ export interface PostInput {
   body: string;
 }
 
+export const POSTS_CHANGED_EVENT = 'blog:posts-changed';
+
+function notifyPostsChanged(): void {
+  window.dispatchEvent(new Event(POSTS_CHANGED_EVENT));
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
@@ -21,26 +27,37 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
-export function listPosts(): Promise<Post[]> {
-  return request<Post[]>('/api/posts');
+export function listPosts(signal?: AbortSignal): Promise<Post[]> {
+  return request<Post[]>('/api/posts', { signal });
 }
 
-export function getPost(id: string): Promise<Post> {
-  return request<Post>(`/api/posts/${encodeURIComponent(id)}`);
+export function getPost(id: string, signal?: AbortSignal): Promise<Post> {
+  return request<Post>(`/api/posts/${encodeURIComponent(id)}`, { signal });
 }
 
-export function createPost(input: PostInput): Promise<Post> {
-  return request<Post>('/api/posts', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(input) });
+export async function createPost(input: PostInput, signal?: AbortSignal): Promise<Post> {
+  const post = await request<Post>('/api/posts', {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify(input),
+    signal,
+  });
+  notifyPostsChanged();
+  return post;
 }
 
-export function updatePost(id: string, input: PostInput): Promise<Post> {
-  return request<Post>(`/api/posts/${encodeURIComponent(id)}`, {
+export async function updatePost(id: string, input: PostInput, signal?: AbortSignal): Promise<Post> {
+  const post = await request<Post>(`/api/posts/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: jsonHeaders,
     body: JSON.stringify(input),
+    signal,
   });
+  notifyPostsChanged();
+  return post;
 }
 
-export function deletePost(id: string): Promise<void> {
-  return request<void>(`/api/posts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export async function deletePost(id: string, signal?: AbortSignal): Promise<void> {
+  await request<void>(`/api/posts/${encodeURIComponent(id)}`, { method: 'DELETE', signal });
+  notifyPostsChanged();
 }

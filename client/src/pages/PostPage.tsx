@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { getPost, type Post } from '../api';
+import { getPost, POSTS_CHANGED_EVENT, type Post } from '../api';
 
 export default function PostPage() {
   const { id } = useParams();
@@ -9,11 +9,16 @@ export default function PostPage() {
 
   useEffect(() => {
     if (!id) return;
-    setPost(null);
-    setError(null);
-    getPost(id)
-      .then(setPost)
-      .catch((e: Error) => setError(e.message));
+    const load = () => {
+      setPost(null);
+      setError(null);
+      getPost(id)
+        .then(setPost)
+        .catch((e: Error) => setError(e.message));
+    };
+    load();
+    window.addEventListener(POSTS_CHANGED_EVENT, load);
+    return () => window.removeEventListener(POSTS_CHANGED_EVENT, load);
   }, [id]);
 
   if (error) {

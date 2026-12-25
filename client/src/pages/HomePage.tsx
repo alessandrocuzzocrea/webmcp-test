@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { deletePost, listPosts, type Post } from '../api';
+import { deletePost, listPosts, POSTS_CHANGED_EVENT, type Post } from '../api';
 
 export default function HomePage() {
   const [posts, setPosts] = useState<Post[]>([]);
@@ -8,10 +8,15 @@ export default function HomePage() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    listPosts()
-      .then(setPosts)
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setLoaded(true));
+    const refresh = () => {
+      listPosts()
+        .then(setPosts)
+        .catch((e: Error) => setError(e.message))
+        .finally(() => setLoaded(true));
+    };
+    refresh();
+    window.addEventListener(POSTS_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(POSTS_CHANGED_EVENT, refresh);
   }, []);
 
   async function handleDelete(id: string) {
