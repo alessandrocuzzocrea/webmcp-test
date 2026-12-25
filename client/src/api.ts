@@ -25,6 +25,10 @@ export function listPosts(): Promise<Post[]> {
   return request<Post[]>('/api/posts');
 }
 
+export function getPost(id: string): Promise<Post> {
+  return request<Post>(`/api/posts/${encodeURIComponent(id)}`);
+}
+
 export function createPost(input: PostInput): Promise<Post> {
   return request<Post>('/api/posts', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(input) });
 }
