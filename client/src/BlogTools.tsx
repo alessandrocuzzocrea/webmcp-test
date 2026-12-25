@@ -1,4 +1,5 @@
 import { useWebMCP } from 'use-webmcp-tool';
+import { useNavigate } from 'react-router';
 import {
   createComment,
   createPost,
@@ -153,6 +154,8 @@ function errorMessage(error: unknown): string {
 }
 
 export default function BlogTools() {
+  const navigate = useNavigate();
+
   useWebMCP<Record<string, never>, ListPostsResult>({
     name: 'list_posts',
     description:
@@ -188,6 +191,34 @@ export default function BlogTools() {
       }
       try {
         return { post: await getPost(id, signal) };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { error: errorMessage(error) };
+      }
+    },
+  });
+
+  useWebMCP<IdInput, PostResult>({
+    name: 'open_post',
+    description:
+      'Opens a blog post in the page so the user can read it. Use when the user asks to open, view, or go to a post; list_posts returns valid IDs.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Identifier of the post to open.' },
+      },
+      required: ['id'],
+    },
+    outputSchema: postOutputSchema,
+    annotations: { readOnlyHint: true, untrustedContentHint: true },
+    async execute({ id }, { signal }) {
+      if (typeof id !== 'string' || !id) {
+        return { error: 'Pass the ID of the post to open; list_posts returns valid IDs.' };
+      }
+      try {
+        const post = await getPost(id, signal);
+        navigate(`/post/${encodeURIComponent(post.id)}`);
+        return { post };
       } catch (error) {
         if (signal.aborted) throw error;
         return { error: errorMessage(error) };
