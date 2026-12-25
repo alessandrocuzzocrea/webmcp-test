@@ -41,7 +41,7 @@ afterEach(() => {
 });
 
 describe('runAgentTurn', () => {
-  it('answers directly and sends no tools when WebMCP is unavailable', async () => {
+  it('answers directly and sends only the choice tool when WebMCP is unavailable', async () => {
     stubDocument();
     const fetchMock = vi.fn().mockResolvedValueOnce(chatResponse({ content: 'ok' }));
     vi.stubGlobal('fetch', fetchMock);
@@ -53,7 +53,17 @@ describe('runAgentTurn', () => {
     });
 
     expect(result).toEqual({ reply: 'ok', turns: [{ role: 'assistant', content: 'ok' }] });
-    expect(requestBody(fetchMock)).toEqual({ messages: [{ role: 'user', content: 'Hi' }] });
+    expect(requestBody(fetchMock).messages).toEqual([{ role: 'user', content: 'Hi' }]);
+    expect(requestBody(fetchMock).tools).toEqual([
+      {
+        type: 'function',
+        function: {
+          name: 'ask_choices',
+          description: expect.any(String),
+          parameters: expect.objectContaining({ required: ['question', 'options'] }),
+        },
+      },
+    ]);
     expect(statuses).toEqual(['Thinking…']);
   });
 
@@ -88,6 +98,14 @@ describe('runAgentTurn', () => {
           name: 'create_post',
           description: 'create_post description',
           parameters: { type: 'object', properties: { title: { type: 'string' } } },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'ask_choices',
+          description: expect.any(String),
+          parameters: expect.objectContaining({ required: ['question', 'options'] }),
         },
       },
     ]);
@@ -273,6 +291,99 @@ describe('runAgentTurn', () => {
       error: 'Post not found',
     });
     expect(result.reply).toBe('Post missing');
+  });
+
+  it('asks the user to pick between options and returns the selected option to the model', async () => {
+    stubDocument();
+    const toolCalls = [
+      {
+        id: 'call_1',
+        type: 'function',
+        function: {
+          name: 'ask_choices',
+          arguments: '{"question":" Which post? ","options":[" First ","Second"]}',
+        },
+      },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(chatResponse({ content: 'You picked Second.' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const chooseOption = vi.fn().mockResolvedValue('Second');
+    const statuses: string[] = [];
+    const result = await runAgentTurn([{ role: 'user', content: 'Help me choose' }], {
+      signal: new AbortController().signal,
+      onStatus: (status) => statuses.push(status),
+      chooseOption,
+    });
+
+    expect(chooseOption).toHaveBeenCalledWith({ question: 'Which post?', options: ['First', 'Second'] });
+    expect(statuses).toEqual(['Thinking…', 'Waiting for choice…', 'Thinking…']);
+    expect(toolTurnContent(requestBody(fetchMock, 1).messages, 2)).toBe('{"selected":"Second"}');
+    expect(result.reply).toBe('You picked Second.');
+  });
+
+  it('rejects invalid choice requests without prompting', async () => {
+    stubDocument();
+    const toolCalls = [
+      {
+        id: 'call_1',
+        type: 'function',
+        function: { name: 'ask_choices', arguments: '{"question":"  ","options":["A","B"]}' },
+      },
+      {
+        id: 'call_2',
+        type: 'function',
+        function: { name: 'ask_choices', arguments: '{"question":"Pick","options":["A","  "]}' },
+      },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(chatResponse({ content: 'Retried' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const chooseOption = vi.fn();
+    await runAgentTurn([{ role: 'user', content: 'Help me choose' }], {
+      signal: new AbortController().signal,
+      onStatus: () => {},
+      chooseOption,
+    });
+
+    expect(chooseOption).not.toHaveBeenCalled();
+    const messages = requestBody(fetchMock, 1).messages;
+    expect(JSON.parse(toolTurnContent(messages, 2))).toEqual({ error: 'Pass the question as text.' });
+    expect(JSON.parse(toolTurnContent(messages, 3))).toEqual({
+      error: 'Pass at least two non-blank option labels as text.',
+    });
+  });
+
+  it('reports when the chat cannot show choices', async () => {
+    stubDocument();
+    const toolCalls = [
+      {
+        id: 'call_1',
+        type: 'function',
+        function: { name: 'ask_choices', arguments: '{"question":"Pick","options":["A","B"]}' },
+      },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(chatResponse({ content: null, tool_calls: toolCalls }, 'tool_calls'))
+      .mockResolvedValueOnce(chatResponse({ content: 'Cannot' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await runAgentTurn([{ role: 'user', content: 'Help me choose' }], {
+      signal: new AbortController().signal,
+      onStatus: () => {},
+    });
+
+    expect(JSON.parse(toolTurnContent(requestBody(fetchMock, 1).messages, 2)).error).toMatch(
+      /requires the chat UI/,
+    );
+    expect(result.reply).toBe('Cannot');
   });
 
   it('tells the model when a requested tool is not available', async () => {

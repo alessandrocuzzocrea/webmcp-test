@@ -13,10 +13,16 @@ export interface CommentPreview {
   body: string;
 }
 
+export interface ChoicePrompt {
+  question: string;
+  options: string[];
+}
+
 export interface AgentRunOptions {
   signal: AbortSignal;
   onStatus: (status: string) => void;
   confirmComment?: (preview: CommentPreview) => Promise<boolean>;
+  chooseOption?: (prompt: ChoicePrompt) => Promise<string>;
 }
 
 export interface AgentRunResult {
@@ -24,24 +30,49 @@ export interface AgentRunResult {
   reply: string;
 }
 
+const CHOICE_TOOL: ChatTool = {
+  type: 'function',
+  function: {
+    name: 'ask_choices',
+    description:
+      'Shows the user a short list of options as buttons in the chat and waits for them to pick one. Use whenever the user needs to choose between alternatives, instead of asking them to type a reply.',
+    parameters: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: 'Short question shown above the option buttons.' },
+        options: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Two or more short, distinct option labels.',
+          minItems: 2,
+        },
+      },
+      required: ['question', 'options'],
+    },
+  },
+};
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 async function discoverTools(): Promise<ToolSession> {
   const registry = document.modelContext;
-  if (!registry) return { tools: [], registered: new Map() };
+  if (!registry) return { tools: [CHOICE_TOOL], registered: new Map() };
   const registered = await registry.getTools();
   return {
     registered: new Map(registered.map((tool) => [tool.name, tool])),
-    tools: registered.map((tool) => ({
-      type: 'function',
-      function: {
-        name: tool.name,
-        description: tool.description,
-        parameters: (tool.inputSchema ?? { type: 'object', properties: {} }) as Record<string, unknown>,
-      },
-    })),
+    tools: [
+      ...registered.map((tool) => ({
+        type: 'function' as const,
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: (tool.inputSchema ?? { type: 'object', properties: {} }) as Record<string, unknown>,
+        },
+      })),
+      CHOICE_TOOL,
+    ],
   };
 }
 
@@ -98,11 +129,7 @@ async function runToolCall(
   return executeTool(registry, tool, parsed.args, signal);
 }
 
-function waitForConfirmation(
-  confirm: (preview: CommentPreview) => Promise<boolean>,
-  preview: CommentPreview,
-  signal: AbortSignal,
-): Promise<boolean> {
+function waitForUserRequest<T>(request: () => Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
@@ -110,10 +137,18 @@ function waitForConfirmation(
     }
     const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
     signal.addEventListener('abort', onAbort, { once: true });
-    Promise.resolve(confirm(preview)).then(
-      (approved) => {
+    let pending: Promise<T>;
+    try {
+      pending = Promise.resolve(request());
+    } catch (error) {
+      signal.removeEventListener('abort', onAbort);
+      reject(error);
+      return;
+    }
+    pending.then(
+      (value) => {
         signal.removeEventListener('abort', onAbort);
-        resolve(approved);
+        resolve(value);
       },
       (error) => {
         signal.removeEventListener('abort', onAbort);
@@ -121,6 +156,36 @@ function waitForConfirmation(
       },
     );
   });
+}
+
+async function runAskChoices(call: ToolCall, options: AgentRunOptions): Promise<string> {
+  const parsed = parseToolArgs(call);
+  if ('error' in parsed) return parsed.error;
+
+  const { question, options: rawOptions } = parsed.args;
+  if (typeof question !== 'string' || !question.trim()) {
+    return JSON.stringify({ error: 'Pass the question as text.' });
+  }
+  if (
+    !Array.isArray(rawOptions) ||
+    rawOptions.length < 2 ||
+    !rawOptions.every((option) => typeof option === 'string' && option.trim())
+  ) {
+    return JSON.stringify({ error: 'Pass at least two non-blank option labels as text.' });
+  }
+  if (!options.chooseOption) {
+    return JSON.stringify({
+      error: 'Choosing between options requires the chat UI, which is not available.',
+    });
+  }
+
+  const prompt: ChoicePrompt = {
+    question: question.trim(),
+    options: rawOptions.map((option) => (option as string).trim()),
+  };
+  options.onStatus('Waiting for choice…');
+  const selected = await waitForUserRequest(() => options.chooseOption!(prompt), options.signal);
+  return JSON.stringify({ selected });
 }
 
 async function runCommentCreation(
@@ -153,9 +218,8 @@ async function runCommentCreation(
 
   const confirmedBody = body.trim();
   options.onStatus('Waiting for confirmation…');
-  const approved = await waitForConfirmation(
-    options.confirmComment,
-    { postId, postTitle, body: confirmedBody },
+  const approved = await waitForUserRequest(
+    () => options.confirmComment!({ postId, postTitle, body: confirmedBody }),
     options.signal,
   );
   if (!approved) {
@@ -191,7 +255,9 @@ export async function runAgentTurn(history: ChatTurn[], options: AgentRunOptions
       for (const call of message.tool_calls) {
         const tool = session.registered.get(call.function.name);
         let result: string;
-        if (!registry || !tool) {
+        if (call.function.name === CHOICE_TOOL.function.name) {
+          result = await runAskChoices(call, options);
+        } else if (!registry || !tool) {
           options.onStatus(`Using ${call.function.name}…`);
           result = JSON.stringify({ error: `Tool "${call.function.name}" is not available on this page.` });
         } else if (call.function.name === 'create_comment') {

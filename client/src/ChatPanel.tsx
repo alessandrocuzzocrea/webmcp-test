@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { runAgentTurn, type CommentPreview } from './agent';
+import { runAgentTurn, type ChoicePrompt, type CommentPreview } from './agent';
 import type { ChatTurn } from './api';
 
 interface ChatMessage {
@@ -14,21 +14,24 @@ export default function ChatPanel() {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendingComment, setPendingComment] = useState<CommentPreview | null>(null);
+  const [pendingChoice, setPendingChoice] = useState<ChoicePrompt | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const historyRef = useRef<ChatTurn[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const confirmResolveRef = useRef<((approved: boolean) => void) | null>(null);
+  const choiceResolveRef = useRef<((selected: string) => void) | null>(null);
   const sending = status !== null;
 
   useEffect(() => {
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [messages, status, error, pendingComment]);
+  }, [messages, status, error, pendingComment, pendingChoice]);
 
   useEffect(
     () => () => {
       abortRef.current?.abort();
       confirmResolveRef.current = null;
+      choiceResolveRef.current = null;
     },
     [],
   );
@@ -48,6 +51,23 @@ export default function ChatPanel() {
     confirmResolveRef.current?.(approved);
   }
 
+  function promptForChoice(prompt: ChoicePrompt): Promise<string> {
+    return new Promise((resolve) => {
+      choiceResolveRef.current = (selected) => {
+        choiceResolveRef.current = null;
+        setPendingChoice(null);
+        resolve(selected);
+      };
+      setPendingChoice(prompt);
+    });
+  }
+
+  function resolveChoice(selected: string) {
+    if (!choiceResolveRef.current) return;
+    setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: 'user', text: selected }]);
+    choiceResolveRef.current(selected);
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     const text = draft.trim();
@@ -64,6 +84,7 @@ export default function ChatPanel() {
         signal: controller.signal,
         onStatus: setStatus,
         confirmComment: promptForComment,
+        chooseOption: promptForChoice,
       });
       historyRef.current = [...startingHistory, ...result.turns];
       setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: 'assistant', text: result.reply }]);
@@ -73,6 +94,8 @@ export default function ChatPanel() {
     } finally {
       confirmResolveRef.current = null;
       setPendingComment(null);
+      choiceResolveRef.current = null;
+      setPendingChoice(null);
       if (abortRef.current === controller) {
         abortRef.current = null;
         setStatus(null);
@@ -119,7 +142,21 @@ export default function ChatPanel() {
             </div>
           </div>
         )}
-        {status && !pendingComment && <div className="chat-message assistant chat-thinking">{status}</div>}
+        {pendingChoice && (
+          <div className="chat-confirm chat-choices" role="group" aria-label="Choose an option">
+            <p className="chat-confirm-heading">{pendingChoice.question}</p>
+            <div className="chat-choice-list">
+              {pendingChoice.options.map((option, index) => (
+                <button key={`${index}-${option}`} type="button" onClick={() => resolveChoice(option)}>
+                  {option}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {status && !pendingComment && !pendingChoice && (
+          <div className="chat-message assistant chat-thinking">{status}</div>
+        )}
       </div>
 
       {error && (
